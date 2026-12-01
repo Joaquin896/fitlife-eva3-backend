@@ -1,0 +1,59 @@
+# SAST: pruebas + cobertura + análisis SonarCloud (SonarQube en la nube).
+# Requiere el secreto del repositorio SONAR_TOKEN (sonarcloud.io → My Account → Security).
+name: SAST - Pruebas y SonarCloud
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pull-requests: read
+
+jobs:
+  pruebas-y-sonar:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: fitlife
+          POSTGRES_PASSWORD: fitlife_ci
+          POSTGRES_DB: fitlife
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd pg_isready --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+      DJANGO_DEBUG: "True"
+      DJANGO_SECRET_KEY: ci-solo-pruebas-no-es-secreto
+      DB_PASSWORD: fitlife_ci
+      DB_HOST: localhost
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0  # SonarCloud necesita el historial para "new code"
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Instalar dependencias
+        run: pip install -r requirements.txt coverage bandit
+      - name: Pruebas con cobertura (PostgreSQL)
+        run: |
+          coverage run manage.py test gym
+          coverage xml -i
+      - name: Bandit (SAST complementario)
+        run: bandit -r gym config -x gym/tests.py,gym/migrations -f txt -o bandit.txt || true
+      - name: SonarCloud
+        if: ${{ env.SONAR_TOKEN != '' }}
+        uses: SonarSource/sonarqube-scan-action@v5
+        env:
+          SONAR_HOST_URL: https://sonarcloud.io
+      - uses: actions/upload-artifact@v4
+        with:
+          name: reportes-sast
+          path: |
+            coverage.xml
+            bandit.txt

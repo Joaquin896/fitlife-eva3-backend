@@ -1,0 +1,3 @@
+# Reglas ZAP: <id>\t<IGNORE|INFO|WARN|FAIL>\t<motivo>
+# Se dejan todas en su nivel por defecto (WARN). Ejemplo para ignorar una regla justificada:
+# 10049	IGNORE	(Non-storable content: informativa)

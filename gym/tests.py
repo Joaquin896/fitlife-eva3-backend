@@ -3,11 +3,14 @@ Pruebas automáticas de las reglas de negocio.
 
     python manage.py test gym
 """
+import tempfile
 from datetime import time, timedelta
 
 from django.contrib.auth.models import Group, User
 from django.core.exceptions import ValidationError
-from django.test import TestCase
+from django.core.cache import cache
+from django.core.files.uploadedfile import SimpleUploadedFile
+from django.test import TestCase, override_settings
 from django.utils import timezone
 from rest_framework.test import APIClient
 
@@ -144,7 +147,10 @@ class SeguridadApiTests(BaseFitLife):
         self.recepcion.groups.add(Group.objects.create(name=GRUPO_RECEPCION))
 
     def test_anonimo_no_accede(self):
-        self.assertEqual(self.client_api.get("/api/socios/").status_code, 403)
+        # 401 + cabecera WWW-Authenticate: Bearer (falta autenticación JWT)
+        resp = self.client_api.get("/api/socios/")
+        self.assertEqual(resp.status_code, 401)
+        self.assertIn("Bearer", resp["WWW-Authenticate"])
         self.assertEqual(self.client.get("/dashboard/").status_code, 302)
 
     def test_socio_no_ve_pagos_ni_valida_accesos(self):
@@ -183,3 +189,108 @@ class ValidadorRutTests(TestCase):
         validar_rut("11.111.111-1")
         with self.assertRaises(ValidationError):
             validar_rut("11.111.111-2")
+
+
+class JWTTests(BaseFitLife):
+    """Flujo completo del frontend: login -> token -> recurso protegido -> refresh -> logout."""
+
+    def setUp(self):
+        super().setUp()
+        cache.clear()  # reinicia los contadores del throttling
+        self.api = APIClient()
+
+    def _login(self, username="ana", password="ClaveSegura123"):
+        return self.api.post("/api/token/", {"username": username, "password": password}, format="json")
+
+    def test_login_entrega_access_y_refresh(self):
+        resp = self._login()
+        self.assertEqual(resp.status_code, 200)
+        self.assertIn("access", resp.data)
+        self.assertIn("refresh", resp.data)
+
+    def test_credenciales_incorrectas_401(self):
+        self.assertEqual(self._login(password="malaclave").status_code, 401)
+
+    def test_bearer_token_da_acceso_y_respeta_roles(self):
+        access = self._login().data["access"]
+        self.api.credentials(HTTP_AUTHORIZATION=f"Bearer {access}")
+        self.assertEqual(self.api.get("/api/me/").data["username"], "ana")
+        self.assertEqual(self.api.get("/api/pagos/").status_code, 403)  # autenticado pero sin permiso
+
+    def test_token_alterado_rechazado(self):
+        access = self._login().data["access"]
+        self.api.credentials(HTTP_AUTHORIZATION=f"Bearer {access[:-3]}abc")
+        self.assertEqual(self.api.get("/api/me/").status_code, 401)
+
+    def test_refresh_rota_y_logout_revoca(self):
+        refresh = self._login().data["refresh"]
+        nuevo = self.api.post("/api/token/refresh/", {"refresh": refresh}, format="json")
+        self.assertEqual(nuevo.status_code, 200)
+        # el refresh original quedó en la blacklist (rotación)
+        self.assertEqual(self.api.post("/api/token/refresh/", {"refresh": refresh}, format="json").status_code, 401)
+        self.api.credentials(HTTP_AUTHORIZATION=f"Bearer {nuevo.data['access']}")
+        self.assertEqual(self.api.post("/api/token/logout/", {"refresh": nuevo.data["refresh"]}, format="json").status_code, 205)
+        self.assertEqual(
+            self.api.post("/api/token/refresh/", {"refresh": nuevo.data["refresh"]}, format="json").status_code, 401
+        )
+
+    def test_login_limitado_por_throttling(self):
+        codigos = [self._login(password="x").status_code for _ in range(12)]
+        self.assertIn(429, codigos)
+
+
+class PasswordHashTests(TestCase):
+    def test_contrasena_no_se_guarda_en_texto_plano(self):
+        u = User.objects.create_user("hash", password="ClaveSegura123")
+        u.refresh_from_db()
+        self.assertNotIn("ClaveSegura123", u.password)
+        self.assertTrue(u.password.startswith("argon2$argon2id$"))
+        self.assertTrue(u.check_password("ClaveSegura123"))
+
+    def test_salt_distinto_misma_clave(self):
+        a = User.objects.create_user("a1", password="MismaClave123")
+        b = User.objects.create_user("b1", password="MismaClave123")
+        self.assertNotEqual(a.password, b.password)
+
+
+@override_settings(API_GATEWAY_SECRET="secreto-de-prueba")
+class ApiGatewayHeaderTests(BaseFitLife):
+    def test_sin_cabecera_del_gateway_403(self):
+        cache.clear()
+        api = APIClient()
+        access = api.post("/api/token/", {"username": "ana", "password": "ClaveSegura123"}, format="json",
+                          HTTP_X_ORIGIN_VERIFY="secreto-de-prueba").data["access"]
+        api.credentials(HTTP_AUTHORIZATION=f"Bearer {access}")
+        self.assertEqual(api.get("/api/me/").status_code, 403)
+        self.assertEqual(api.get("/api/me/", HTTP_X_ORIGIN_VERIFY="otro").status_code, 403)
+        self.assertEqual(api.get("/api/me/", HTTP_X_ORIGIN_VERIFY="secreto-de-prueba").status_code, 200)
+        self.assertEqual(APIClient().get("/api/planes/").status_code, 403)  # anónimo directo
+
+    def test_sesion_django_interna_permitida(self):
+        self.client.force_login(self.ana.usuario)  # login por sesión en el propio backend
+        self.assertEqual(self.client.get("/api/me/").status_code, 200)
+
+    def test_health_check_libre(self):
+        self.assertEqual(APIClient().get("/api/salud/").status_code, 200)
+
+
+@override_settings(MEDIA_ROOT=tempfile.mkdtemp())
+class ComprobanteTests(BaseFitLife):
+    def setUp(self):
+        super().setUp()
+        self.api = APIClient()
+        recepcion = User.objects.create_user("recep2", password="ClaveSegura123")
+        recepcion.groups.add(Group.objects.get_or_create(name=GRUPO_RECEPCION)[0])
+        self.api.force_authenticate(recepcion)
+        self.membresia = self.ana.membresias.first()
+
+    def test_sube_pdf(self):
+        pdf = SimpleUploadedFile("boleta.pdf", b"%PDF-1.4 prueba", content_type="application/pdf")
+        resp = self.api.post("/api/pagos/", {"membresia": self.membresia.pk, "monto": 1000, "comprobante": pdf})
+        self.assertEqual(resp.status_code, 201, resp.data)
+        self.assertIn("comprobantes/", resp.data["comprobante_url"])
+
+    def test_rechaza_extension_no_permitida(self):
+        exe = SimpleUploadedFile("virus.exe", b"MZ", content_type="application/octet-stream")
+        resp = self.api.post("/api/pagos/", {"membresia": self.membresia.pk, "monto": 1000, "comprobante": exe})
+        self.assertEqual(resp.status_code, 400)

@@ -1,0 +1,45 @@
+# DAST: OWASP ZAP Baseline (exploración pasiva, no ataca) sobre la aplicación desplegada.
+# Ejecutar SOLO contra la infraestructura propia (entorno autorizado):
+#   GitHub → Actions → "DAST - OWASP ZAP Baseline" → Run workflow → URLs del frontend y API Gateway.
+name: DAST - OWASP ZAP Baseline
+
+on:
+  workflow_dispatch:
+    inputs:
+      frontend_url:
+        description: "URL del frontend (ej. http://IP_FRONTEND/)"
+        required: true
+      api_url:
+        description: "URL de API Gateway + /api/ (ej. https://xxxx.execute-api.us-east-1.amazonaws.com/api/)"
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  zap-frontend:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: ZAP Baseline - frontend
+        uses: zaproxy/action-baseline@v0.14.0
+        with:
+          target: ${{ inputs.frontend_url }}
+          rules_file_name: .zap/rules.tsv
+          cmd_options: "-a -j"
+          allow_issue_writing: false
+          fail_action: false
+          artifact_name: zap-frontend
+  zap-api:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: ZAP Baseline - API Gateway
+        uses: zaproxy/action-baseline@v0.14.0
+        with:
+          target: ${{ inputs.api_url }}
+          rules_file_name: .zap/rules.tsv
+          cmd_options: "-a"
+          allow_issue_writing: false
+          fail_action: false
+          artifact_name: zap-api

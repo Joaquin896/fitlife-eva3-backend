@@ -1,9 +1,11 @@
 from django.contrib.auth import get_user_model
 from django.contrib.auth.password_validation import validate_password
 from django.core.exceptions import ValidationError as DjangoValidationError
+from django.core.validators import FileExtensionValidator
 from django.db import transaction
 from rest_framework import serializers
 
+from .validators import validar_tamano_archivo
 from .models import Clase, Membresia, Pago, Plan, RegistroAcceso, Reserva, Sesion, Socio
 
 User = get_user_model()
@@ -113,10 +115,23 @@ class MembresiaSerializer(ValidacionModeloMixin, serializers.ModelSerializer):
 
 class PagoSerializer(serializers.ModelSerializer):
     socio_nombre = serializers.CharField(source="membresia.socio.nombre", read_only=True)
+    # Validadores explícitos: un campo declarado en el serializer NO hereda los del modelo.
+    comprobante = serializers.FileField(
+        write_only=True, required=False, allow_null=True,
+        validators=[FileExtensionValidator(["pdf", "png", "jpg", "jpeg"]), validar_tamano_archivo],
+    )
+    comprobante_url = serializers.SerializerMethodField()
 
     class Meta:
         model = Pago
-        fields = ["id", "membresia", "socio_nombre", "monto", "metodo", "estado", "fecha_pago", "referencia"]
+        fields = [
+            "id", "membresia", "socio_nombre", "monto", "metodo", "estado", "fecha_pago",
+            "referencia", "comprobante", "comprobante_url",
+        ]
+
+    def get_comprobante_url(self, obj):
+        """Con S3 devuelve una URL prefirmada que expira en 5 minutos (bucket privado)."""
+        return obj.comprobante.url if obj.comprobante else None
 
 
 class ClaseSerializer(ValidacionModeloMixin, serializers.ModelSerializer):

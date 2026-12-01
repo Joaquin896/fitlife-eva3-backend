@@ -1,0 +1,80 @@
+
+### 1. Sin token -> 401
+{"detail":"Las credenciales de autenticación no se proveyeron."}
+HTTP 401
+
+### 2. Login JWT (POST /api/token/)
+access: eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJ…
+refresh: eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJ…
+
+### 3. GET /api/planes/ con Bearer token -> 200
+{
+    "count": 5,
+    "next": null,
+    "previous": null,
+    "results": [
+        {
+            "id": 1,
+            "nombre": "Estudiante",
+            "descripcion": "Acceso de lunes a viernes, presentando credencial vigente.",
+            "precio": 19990,
+            "duracion_dias": 30,
+            "activo": true
+        },
+        {
+            "id": 5,
+            "nombre": "Plan Evaluaci\u00f3n 4",
+            "descripcion": "Creado desde el frontend React v\u00eda JWT",
+            "precio": 19990,
+            "duracion_dias": 15,
+            "activo": true
+        },
+        {
+            "id": 2,
+            "nombre": "Mensual",
+            "descripcion": "Acceso libre a sala de m\u00e1quinas y clases grupales.",
+
+### 4. POST /api/planes/ datos inválidos -> 400 (validación)
+{"nombre":["Este campo no puede estar en blanco."],"precio":["Asegúrese de que este valor es mayor o igual a 0."],"duracion_dias":["Este campo es requerido."]}
+HTTP 400
+
+### 5. POST /api/planes/ -> 201
+{
+    "id": 7,
+    "nombre": "Plan prueba curl",
+    "descripcion": "",
+    "precio": 9990,
+    "duracion_dias": 7,
+    "activo": true
+}
+
+### 6. PUT /api/planes/7/ -> 200
+{
+    "id": 7,
+    "nombre": "Plan prueba curl (editado)",
+    "descripcion": "",
+    "precio": 12990,
+    "duracion_dias": 7,
+    "activo": true
+}
+
+### 7. PATCH /api/planes/7/ -> 200
+{
+    "id": 7,
+    "nombre": "Plan prueba curl (editado)",
+    "descripcion": "",
+    "precio": 12990,
+    "duracion_dias": 7,
+    "activo": false
+}
+
+### 8. DELETE /api/planes/7/ -> 204
+HTTP 204
+
+### 9. Token alterado -> 401
+{"detail":"El token provisto no es válido para ningún tipo de token","code":"token_not_valid","messages":[{"token_class":"AccessToken","token_type":"access","message":"Token is invalid"}]}
+HTTP 401
+
+### 10. Socio intentando ver pagos -> 403 (autorización por rol)
+{"detail":"Solo personal de recepción o administración."}
+HTTP 403

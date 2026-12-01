@@ -28,3 +28,11 @@ def validar_rut(valor: str) -> None:
         raise ValidationError("RUT inválido: el cuerpo debe tener 7 u 8 dígitos.")
     if calcular_dv(cuerpo) != dv:
         raise ValidationError("RUT inválido: dígito verificador incorrecto.")
+
+
+TAMANO_MAXIMO_ARCHIVO = 5 * 1024 * 1024  # 5 MB
+
+
+def validar_tamano_archivo(archivo) -> None:
+    if archivo.size > TAMANO_MAXIMO_ARCHIVO:
+        raise ValidationError("El archivo supera el máximo de 5 MB.")

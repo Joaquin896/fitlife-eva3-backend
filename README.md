@@ -1,145 +1,118 @@
-# FitLife · Control de Asistencia y Reserva de Clases
+# FitLife · API RESTful segura en AWS (EVA 4)
 
-Evaluación Parcial N°3 – Desarrollo Backend (INACAP) · Proyecto 2 (FitLife)
-Estudiante: Joaquín Figueroa · Docente: Marcelo Alvarado Aravena
+Evaluación N.º 4 – Programación Backend (INACAP) · Unidad 3: Arquitectura AWS, integración y seguridad
+Estudiante: Joaquín Figueroa · Reutiliza y amplía el proyecto FitLife de la EVA 3.
 
-Aplicación web fullstack con **Django 5.2 + Django REST Framework + PostgreSQL**, desplegada en **una instancia AWS EC2** (AWS Academy) con Nginx + Gunicorn.
+**Django 5.2 + Django REST Framework + JWT · React 18 + Tailwind · PostgreSQL en Amazon RDS · S3 · API Gateway (rate limit) · CloudWatch + SNS · Lambda (respaldo cada 7 h) · SonarQube · OWASP ZAP**
 
-## 🌐 Aplicación desplegada
+## 📚 Documentación
 
-| | URL |
+| Documento | Contenido |
 |---|---|
-| Aplicación | **http://3.83.62.21/** (Elastic IP) |
-| Django Admin | http://3.83.62.21/admin/ |
-| API REST (navegable) | http://3.83.62.21/api/ |
-| Health-check | http://3.83.62.21/api/salud/ |
-
-> La instancia vive en AWS Academy Learner Lab: solo está encendida mientras el laboratorio está iniciado.
-
-### Usuarios de demostración
-
-| Usuario | Rol | Escenario |
-|---|---|---|
-| `admin` | Superusuario | Django Admin completo (contraseña entregada en la defensa) |
-| `recepcion` | Recepción | Control QR, dashboard de aforo, CRUD de socios, planes, membresías, pagos, clases |
-| `ana`, `bruno`, `felipe` | Socio | Membresía **activa** y pagada |
-| `carla` | Socio | Membresía **vencida** |
-| `diego` | Socio | Membresía **congelada** |
-| `elena` | Socio | Membresía activa con **pago pendiente** |
-
-Contraseña de los usuarios demo (excepto admin): `FitLife2026!`
-
-## ✅ Requerimientos del caso cubiertos
-
-1. **Planes, pagos y estados de membresía (Activa, Vencida, Congelada)**
-   CRUD completo en Django Admin, en las vistas HTML de *Gestión* y en la API (`/api/planes/`, `/api/membresias/`, `/api/pagos/`).
-   - `fecha_fin` se calcula con la duración del plan; no se permiten membresías superpuestas.
-   - Paso automático a **Vencida** (al consultar y por `cron` diario).
-   - **Congelar / descongelar**: al descongelar se extiende la fecha de término en los días congelados.
-   - Una membresía solo habilita acceso si está **pagada** (suma de pagos `PAGADO` ≥ precio del plan).
-2. **Validación de acceso por QR**
-   Cada socio tiene un `UUID` único codificado en su QR (`/socios/<id>/qr.svg`). La pantalla *Control QR* acepta lectores USB (actúan como teclado) o la simulación con botones. La API `POST /api/acceso/validar/` responde en pocos milisegundos (se guarda la latencia) y registra cada intento en la bitácora `RegistroAcceso`.
-   Reglas: QR válido, socio existente, membresía activa/vigente/pagada, *anti-passback* (no entra dos veces) y aforo disponible. Modo AUTO: si está dentro registra salida.
-3. **Reserva de clases con cupos y lista de espera**
-   Las clases tienen programación semanal y se generan sesiones para 7 días. Al reservar: si hay cupo → `CONFIRMADA`; si no → `EN_ESPERA`. Al cancelar una confirmada, el primero en espera (orden de llegada) pasa a confirmado automáticamente; también al aumentar el cupo. Se usa `SELECT … FOR UPDATE` para evitar sobrecupo con reservas simultáneas.
-4. **Dashboard de aforo en tiempo real**
-   `/dashboard/` consulta `GET /api/aforo/` cada 3 segundos (fetch asíncrono): ocupación vs capacidad, alerta por umbral, personas dentro, últimos accesos, denegados, latencia promedio y clases del día.
+| [docs/INFORME_TECNICO.md](docs/INFORME_TECNICO.md) | Arquitectura, configuraciones, seguridad, criptografía, decisiones |
+| [docs/GUIA_DESPLIEGUE_Y_EVIDENCIAS.md](docs/GUIA_DESPLIEGUE_Y_EVIDENCIAS.md) | Despliegue en AWS Academy e **índice de evidencias E01–E40** |
+| [docs/INFORME_SAST_DAST.md](docs/INFORME_SAST_DAST.md) | SonarQube, OWASP ZAP, hallazgos y comparación |
+| [docs/PREGUNTAS_ORALES.md](docs/PREGUNTAS_ORALES.md) | Preparación de la evaluación oral |
+| [prompts_ia.md](prompts_ia.md) | Uso de IA: recomendaciones, validación y aplicación |
 
 ## 🏗️ Arquitectura
 
 ```
-Navegador ──HTTP:80──► Nginx ──► Gunicorn (Django + DRF) ──► PostgreSQL 16
-                          └─ /static/ (archivos estáticos)       (misma EC2)
+Navegador ─► EC2 FRONTEND (React/Nginx) ─HTTPS+JWT─► API GATEWAY HTTP API (2 req/s, burst 5)
+                                                          │ X-Origin-Verify
+                                                          ▼
+                      S3 (static/ público acotado,  ◄── EC2 BACKEND (DRF + Gunicorn + Nginx)
+                          media/ privado prefirmado)       │ TLS verify-full, SG solo backend
+                                                          ▼
+                                                   RDS PostgreSQL (cifrado, backups 7 días)
+CloudWatch (métricas, 4 alarmas, dashboard) ─► SNS correo · EventBridge 7 h ─► Lambda ─► snapshot
 ```
 
+## 📁 Estructura
+
 ```
-config/              Configuración del proyecto (settings, urls, wsgi)
-gym/
-  models.py          Modelos: Plan, Socio, Membresia, Pago, Clase, Sesion, Reserva, RegistroAcceso, Instalacion
-  services.py        Reglas de negocio (reservas, lista de espera, validación QR, aforo)
-  api.py, serializers.py, api_urls.py   API REST con DRF
-  views.py, forms.py, urls.py           Vistas HTML (templates) y CRUD
-  admin.py           Django Admin personalizado (filtros, búsquedas, inlines, acciones, colores)
-  permissions.py     Roles: Administrador, Recepción, Socio
-  tests.py           20 pruebas automáticas
-  management/commands/  seed_demo, generar_sesiones, actualizar_membresias
-templates/           base, login, dashboard, acceso, clases, mi_cuenta, CRUD y admin/base_site.html
-static/              CSS/JS propios (Bootstrap 5.3.3 vía CDN jsDelivr)
-deploy/setup_ec2.sh  Script de instalación en EC2 (PostgreSQL + Gunicorn + Nginx + cron)
-prompts_ia.md        Registro del apoyo de IA
+config/                 settings (JWT, CORS, Argon2, RDS TLS, S3, SSM, throttling)
+gym/                    app Django: modelos, API DRF, servicios, permisos, tests (33)
+  auth_jwt.py           login/refresh/logout JWT con throttling
+  middleware.py         bloquea /api/ que no venga de API Gateway
+  management/commands/  seed_demo, demo_hash, generar_sesiones, actualizar_membresias
+frontend/               React 18 + Vite + Tailwind (cliente JWT de la API)
+deploy/aws/             desplegar.sh (toda la infraestructura), config.env, pruebas, Lambda
+deploy/backend/         instalación EC2 backend (RDS + S3 + SSM)
+deploy/frontend/        instalación EC2 frontend (build + Nginx con CSP)
+.github/workflows/      SAST (pruebas + Bandit + SonarCloud) y DAST (ZAP Baseline)
+docs/                   informes y evidencias
 ```
 
-### Seguridad
-- Autenticación por sesión de Django (login/logout), sesión de 8 h que expira al cerrar el navegador, cookies `HttpOnly`.
-- CSRF en formularios y en llamadas `fetch` (cabecera `X-CSRFToken`).
-- Permisos por rol en vistas HTML (`LoginRequiredMixin` + `UserPassesTestMixin`) y en la API (clases `BasePermission` propias). Un socio solo ve sus propias membresías y reservas.
-- Contraseñas con los validadores de Django; `SECRET_KEY` y credenciales de BD en `.env` (fuera del repositorio).
-- `DEBUG=False` en producción, `X-Frame-Options: DENY`, `nosniff`.
-- Bitácora de accesos de solo lectura en el Admin (auditoría).
+## 🔌 Endpoints de la API
 
-## 🔌 Endpoints principales de la API
+Base: `https://<api-id>.execute-api.us-east-1.amazonaws.com/api/` (API Gateway). Todas las respuestas en JSON.
 
-| Método | Ruta | Rol |
+| Método | Ruta | Acceso |
 |---|---|---|
+| POST | `/api/token/` · `/api/token/refresh/` · `/api/token/verify/` | público (login limitado 10/min) |
+| POST | `/api/token/logout/` | autenticado (revoca refresh) |
 | GET/POST/PUT/PATCH/DELETE | `/api/planes/` | lectura: autenticado · escritura: recepción |
-| CRUD | `/api/socios/`, `/api/pagos/` | recepción |
-| CRUD | `/api/membresias/` (+ `/{id}/congelar/`, `/{id}/descongelar/`) | recepción (socio: solo lectura propia) |
-| CRUD | `/api/clases/`, `/api/sesiones/` | lectura: autenticado |
-| POST | `/api/sesiones/{id}/reservar/` | socio / recepción |
+| CRUD | `/api/socios/`, `/api/pagos/` (multipart con `comprobante` → S3) | recepción |
+| CRUD | `/api/membresias/` (+ `/{id}/congelar/`, `/{id}/descongelar/`) | recepción (socio: lectura propia) |
+| CRUD | `/api/clases/`, `/api/sesiones/` · POST `/api/sesiones/{id}/reservar/` | lectura autenticado |
 | GET/POST | `/api/reservas/` · POST `/api/reservas/{id}/cancelar/` | socio (propias) / recepción |
-| POST | `/api/acceso/validar/` `{"codigo": "<uuid>", "tipo": "AUTO"}` | recepción |
-| GET | `/api/aforo/` | recepción |
-| GET | `/api/accesos/`, `/api/me/`, `/api/salud/` | recepción / autenticado / público |
+| POST | `/api/acceso/validar/` · GET `/api/aforo/`, `/api/accesos/` | recepción |
+| GET | `/api/me/` · `/api/salud/` | autenticado · público |
+
+Ejemplo:
+```bash
+TOKEN=$(curl -s -X POST $API/api/token/ -H 'Content-Type: application/json' \
+  -d '{"username":"recepcion","password":"FitLife2026!"}' | python3 -c 'import json,sys;print(json.load(sys.stdin)["access"])')
+curl -H "Authorization: Bearer $TOKEN" $API/api/planes/
+```
+Script completo de pruebas: `bash deploy/aws/probar_api.sh`. Códigos: 200, 201, 204, 400, 401, 403, 404, 429.
+
+## ☁️ Despliegue en AWS Academy
+
+```bash
+# En CloudShell / terminal del Learner Lab
+git clone https://github.com/Joaquin896/fitlife-eva3-backend.git && cd fitlife-eva3-backend
+nano deploy/aws/config.env          # ALERTA_EMAIL=...
+bash deploy/aws/desplegar.sh        # crea SG, S3, SSM, RDS, EIPs, API Gateway, 2 EC2, CloudWatch, SNS, Lambda
+bash deploy/aws/probar_rate_limit.sh 30
+```
+Detalle y capturas: [docs/GUIA_DESPLIEGUE_Y_EVIDENCIAS.md](docs/GUIA_DESPLIEGUE_Y_EVIDENCIAS.md).
 
 ## 💻 Ejecución local
 
-Requisitos: Python 3.12+, PostgreSQL 14+.
+Requisitos: Python 3.12+, PostgreSQL 14+, Node 18+.
 
 ```bash
-git clone https://github.com/Joaquin896/fitlife-eva3-backend.git
-cd fitlife-eva3-backend
-python3 -m venv venv && source venv/bin/activate      # Windows: venv\Scripts\activate
+python3 -m venv venv && source venv/bin/activate
 pip install -r requirements.txt
-
-# Crear base de datos
 sudo -u postgres psql -c "CREATE USER fitlife WITH PASSWORD 'fitlife_local' CREATEDB;"
 sudo -u postgres psql -c "CREATE DATABASE fitlife OWNER fitlife;"
-
-cp .env.example .env            # editar DB_PASSWORD=fitlife_local y DJANGO_DEBUG=True
+cp .env.example .env                 # DJANGO_DEBUG=True, DB_PASSWORD=fitlife_local
 python manage.py migrate
-python manage.py seed_demo      # datos de demostración
-python manage.py createsuperuser
-python manage.py runserver      # http://127.0.0.1:8000
-python manage.py test gym       # pruebas automáticas
+python manage.py seed_demo           # usuarios demo, clave FitLife2026!
+python manage.py runserver           # http://127.0.0.1:8000  (admin y plantillas de recepción)
+python manage.py test gym            # 33 pruebas
+
+cd frontend && cp .env.example .env && npm install && npm run dev   # http://localhost:5173
 ```
 
-## ☁️ Despliegue en AWS EC2 (AWS Academy Learner Lab)
+### Usuarios demo
+| Usuario | Rol |
+|---|---|
+| `admin` | Superusuario (clave en SSM `/fitlife/admin_password`) |
+| `recepcion` | Recepción: CRUD de planes, socios, pagos, membresías, clases |
+| `ana`, `bruno`, `felipe` | Socio con membresía activa · `carla` vencida · `diego` congelada · `elena` pago pendiente |
 
-1. **Security Group** `fitlife-sg`: entrada TCP 22 (SSH) y TCP 80 (HTTP) desde `0.0.0.0/0`.
-2. **Instancia**: Ubuntu Server 24.04 LTS, `t3.small`, key pair `vockey`, 20 GB gp3, el security group anterior.
-3. En **Advanced details → User data** pegar:
+Clave demo: `FitLife2026!`
 
-   ```bash
-   #!/bin/bash
-   export HOME=/root
-   export REPO_URL=https://github.com/Joaquin896/fitlife-eva3-backend.git
-   export ADMIN_PASSWORD='CAMBIAR_ESTA_CLAVE'
-   export DEMO_PASSWORD='FitLife2026!'
-   git clone "$REPO_URL" /opt/fitlife
-   bash /opt/fitlife/deploy/setup_ec2.sh
-   ```
-4. Esperar ~5 minutos y abrir `http://IP_PUBLICA/`. Log de instalación: `/var/log/fitlife-setup.log`.
-5. (Recomendado) Asociar una **Elastic IP** para que la IP no cambie al reiniciar el laboratorio.
-
-Actualizar el código en el servidor:
-```bash
-ssh -i labsuser.pem ubuntu@IP_PUBLICA
-sudo REPO_URL=x ADMIN_PASSWORD=x bash /opt/fitlife/deploy/setup_ec2.sh   # hace git pull, migrate y reinicia
-```
-
-Comandos útiles en la EC2:
-```bash
-sudo systemctl status fitlife nginx postgresql
-sudo journalctl -u fitlife -n 50
-sudo -u postgres psql fitlife -c "\dt"
-```
+## 🔐 Seguridad (resumen)
+- JWT (SimpleJWT): access 30 min, refresh 8 h con rotación y blacklist; login con throttling.
+- Autorización por rol y por dueño del recurso (DRF `BasePermission` + `get_queryset`).
+- Contraseñas con **Argon2id** (`python manage.py demo_hash ana`).
+- RDS privado, cifrado (KMS), SG 5432 solo desde el backend, TLS `verify-full`, backups 7 días + snapshot cada 7 h.
+- S3 con SSE-S3, versionado, Block Public Access (ACLs), política `static/*` + deny sin TLS, URLs prefirmadas para `media/`.
+- Secretos en SSM Parameter Store; EC2 con rol IAM e IMDSv2; nada sensible en el repositorio.
+- API Gateway con throttling 2/5, CORS acotado y cabecera secreta (acceso directo a la EC2 = 403).
+- Nginx: CSP, X-Frame-Options, nosniff, Referrer-Policy, `server_tokens off`.
+- SAST (SonarCloud + Bandit) en cada push y DAST (ZAP Baseline) sobre el despliegue.

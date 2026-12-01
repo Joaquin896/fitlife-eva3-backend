@@ -1,0 +1,31 @@
+Run started:2026-12-01 11:59:30.525468+00:00
+
+Test results:
+>> Issue: [B105:hardcoded_password_string] Possible hardcoded password: 'Requerido al crear un socio.'
+   Severity: Low   Confidence: Medium
+   CWE: CWE-259 (https://cwe.mitre.org/data/definitions/259.html)
+   More Info: https://bandit.readthedocs.io/en/1.9.4/plugins/b105_hardcoded_password_string.html
+   Location: gym/serializers.py:78:47
+77	        if not password:
+78	            raise serializers.ValidationError({"password": "Requerido al crear un socio."})
+79	        usuario = User.objects.create_user(password=password, **datos_usuario)
+
+--------------------------------------------------
+
+Code scanned:
+	Total lines of code: 2110
+	Total lines skipped (#nosec): 0
+	Total potential issues skipped due to specifically being disabled (e.g., #nosec BXXX): 0
+
+Run metrics:
+	Total issues (by severity):
+		Undefined: 0
+		Low: 1
+		Medium: 0
+		High: 0
+	Total issues (by confidence):
+		Undefined: 0
+		Low: 0
+		Medium: 1
+		High: 0
+Files skipped (0):

@@ -49,6 +49,61 @@ Aclaraciones respondidas a la IA antes de comenzar:
 - **`ALLOWED_HOSTS=*`** porque en AWS Academy la IP pública cambia al reiniciar el laboratorio (se mitiga con Elastic IP).
 - La cámara del navegador exige HTTPS, por eso el acceso se valida con lector USB (modo teclado) o con la simulación de escaneo.
 
-## 5. Consultas posteriores
+## 5. Evaluación N.º 4 – Arquitectura AWS, integración y seguridad
 
-_(Agregar aquí cualquier consulta adicional realizada a la IA durante la preparación de la defensa.)_
+**Fecha:** 01-12-2026 · **Herramienta:** Claude (Anthropic), modo agente con terminal.
+
+> **Prompt:** "necesito que me realices la evaluación de los archivos que te acabo de adjuntar [pauta EVA 4 y diagrama de arquitectura], te puse que trabajaras en el anterior proyecto que está subido a GitHub por si sirve de algo…"
+
+### 5.1 Qué se pidió y qué entregó la IA
+| # | Apoyo | Resultado |
+|---|---|---|
+| 1 | Evaluar si reutilizar la EVA 3 | Se reutilizó: ya cumplía DRF, PostgreSQL, ≥ 4 entidades y CRUD |
+| 2 | JWT | SimpleJWT con rotación, blacklist, logout y throttling del login (`gym/auth_jwt.py`) |
+| 3 | Frontend separado | React 18 + Vite + Tailwind en `frontend/` con cliente JWT, CRUD de planes/socios/pagos, reservas y prueba de rate limit |
+| 4 | Contraseñas | Argon2id como hasher principal, comando `demo_hash`, pruebas de salt |
+| 5 | RDS / S3 / SSM | Settings para TLS `verify-full`, django-storages con prefijos público/privado, lectura de secretos desde SSM |
+| 6 | API Gateway | HTTP API con throttling 2/5, CORS y cabecera secreta + middleware que bloquea el acceso directo |
+| 7 | Infraestructura | `deploy/aws/desplegar.sh` (AWS CLI) para SG, S3, SSM, RDS, EIP, API Gateway, EC2, CloudWatch, SNS, Lambda y EventBridge |
+| 8 | Respaldo cada 7 h | Lambda `lambda_respaldo/lambda_function.py` + EventBridge `rate(7 hours)` |
+| 9 | SAST/DAST | Workflows de GitHub Actions (SonarCloud + Bandit, ZAP Baseline) y análisis de hallazgos |
+| 10 | Documentación | Informe técnico, informe SAST/DAST, guía de evidencias E01–E40, preparación oral |
+
+### 5.2 Recomendaciones de seguridad contrastadas con documentación oficial
+
+**R1. Usar Argon2id en lugar de PBKDF2 para las contraseñas.**
+- Fuente oficial: Django 5.2 docs, *Password management in Django → Using Argon2 with Django* (requiere `argon2-cffi`, se agrega primero en `PASSWORD_HASHERS`). OWASP *Password Storage Cheat Sheet*: “Use Argon2id with a minimum configuration of 19 MiB of memory, an iteration count of 2, and 1 degree of parallelism”.
+- Validación: los parámetros por defecto de Django (m=102400 KiB, t=2, p=8) superan el mínimo de OWASP. Se comprobó en la BD que el hash queda como `argon2$argon2id$v=19$m=102400,t=2,p=8$…`.
+- **Aplicada.** Los hashes PBKDF2 de la EVA 3 se actualizan automáticamente al iniciar sesión.
+
+**R2. Habilitar cifrado en reposo de RDS al crear la instancia.**
+- Fuente oficial: *Amazon RDS User Guide → Encrypting Amazon RDS resources*: el cifrado solo puede habilitarse al crear la instancia; para una existente hay que copiar un snapshot cifrado y restaurarlo.
+- **Aplicada** con `--storage-encrypted` en `desplegar.sh`.
+
+**R3. Rotar refresh tokens y usar blacklist.**
+- Fuente oficial: documentación de *djangorestframework-simplejwt → Settings* (`ROTATE_REFRESH_TOKENS`, `BLACKLIST_AFTER_ROTATION`, app `token_blacklist`).
+- Validación: prueba `test_refresh_rota_y_logout_revoca` (un refresh usado o revocado devuelve 401).
+- **Aplicada.**
+
+**R4. Impedir que se llame al backend sin pasar por API Gateway.**
+- Fuente oficial: *API Gateway Developer Guide → Transforming API requests and responses for HTTP APIs* (parameter mapping `overwrite:header.<nombre>`).
+- Validación: prueba `ApiGatewayHeaderTests` y comprobación con curl directo a la EC2 (403).
+- **Aplicada con limitación documentada:** el secreto es estático; la solución ideal es una integración privada (VPC Link + ALB interno).
+
+**R5. Poner AWS WAF delante de la API.**
+- Fuente oficial: *AWS WAF Developer Guide → Resources you can protect*: REST APIs de API Gateway, ALB, CloudFront, AppSync, Cognito… pero no HTTP APIs.
+- **Descartada:** se usa HTTP API, WAF tiene costo y la pauta no lo exige; se documenta Shield Standard (automático) y WAF como mejora futura.
+
+**R6. Guardar el JWT en `localStorage`.** (sugerencia típica de tutoriales)
+- Fuente: OWASP *HTML5 Security Cheat Sheet → Local Storage*: no almacenar identificadores de sesión ni información sensible porque cualquier XSS puede leerlos.
+- **Descartada:** se usa `sessionStorage` (vida de la pestaña) + CSP estricta en el frontend.
+
+### 5.3 Validación técnica realizada
+- `python manage.py test gym` → **33 pruebas OK** en PostgreSQL (incluye JWT, hash, middleware del Gateway, subida de archivos).
+- Prueba de navegador (Playwright) del frontend React contra la API: login JWT, creación de plan (verificada con `SELECT` en PostgreSQL), reserva de un socio.
+- `deploy/aws/probar_api.sh` en local: 401/200/400/201/200/200/204/401/403 (`docs/evidencias/api/probar_api_local.txt`).
+- Bandit antes/después (`docs/evidencias/sast/`).
+- La IA no tuvo acceso a la cuenta AWS: la infraestructura se crea ejecutando `desplegar.sh` en el Learner Lab y las capturas se toman según la guía de evidencias.
+
+### 5.4 Error detectado gracias a las pruebas
+Al agregar el campo `comprobante` al serializer, la IA omitió que DRF no hereda los validadores del modelo; la prueba `test_rechaza_extension_no_permitida` lo detectó (un `.exe` era aceptado) y se corrigió. Se documenta como hallazgo H3 en el informe SAST/DAST.

@@ -8,3 +8,11 @@ staticfiles/
 .DS_Store
 .idea/
 .vscode/
+
+# EVA 4
+deploy/aws/estado.env
+frontend/node_modules/
+frontend/dist/
+frontend/.env
+media/
+.scannerwork/

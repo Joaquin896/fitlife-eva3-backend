@@ -1,7 +1,10 @@
 from django.urls import include, path
 from rest_framework.routers import DefaultRouter
 
+from rest_framework_simplejwt.views import TokenVerifyView
+
 from . import api
+from .auth_jwt import LoginJWTView, LogoutJWTView, RefreshJWTView
 
 router = DefaultRouter()
 router.register("planes", api.PlanViewSet, basename="plan")
@@ -14,6 +17,11 @@ router.register("reservas", api.ReservaViewSet, basename="reserva")
 router.register("accesos", api.RegistroAccesoViewSet, basename="acceso")
 
 urlpatterns = [
+    # --- JWT ---
+    path("token/", LoginJWTView.as_view(), name="token_obtain_pair"),
+    path("token/refresh/", RefreshJWTView.as_view(), name="token_refresh"),
+    path("token/verify/", TokenVerifyView.as_view(), name="token_verify"),
+    path("token/logout/", LogoutJWTView.as_view(), name="token_logout"),
     path("acceso/validar/", api.validar_acceso, name="api-validar-acceso"),
     path("aforo/", api.aforo, name="api-aforo"),
     path("me/", api.yo, name="api-me"),

@@ -14,12 +14,12 @@ from datetime import timedelta
 
 from django.conf import settings
 from django.core.exceptions import ValidationError
-from django.core.validators import MinValueValidator
+from django.core.validators import FileExtensionValidator, MinValueValidator
 from django.db import models
 from django.db.models import Q, Sum
 from django.utils import timezone
 
-from .validators import normalizar_rut, validar_rut
+from .validators import normalizar_rut, validar_rut, validar_tamano_archivo
 
 
 # ---------------------------------------------------------------------------
@@ -241,6 +241,11 @@ class Pago(models.Model):
     estado = models.CharField(max_length=10, choices=Estado.choices, default=Estado.PAGADO)
     fecha_pago = models.DateTimeField(default=timezone.now)
     referencia = models.CharField(max_length=60, blank=True, help_text="N° de boleta o comprobante.")
+    comprobante = models.FileField(
+        upload_to="comprobantes/%Y/%m/", blank=True, null=True,
+        validators=[FileExtensionValidator(["pdf", "png", "jpg", "jpeg"]), validar_tamano_archivo],
+        help_text="PDF o imagen (máx. 5 MB). En producción se guarda en S3 privado (SSE-S3).",
+    )
     registrado_por = models.ForeignKey(
         settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL, related_name="+"
     )
